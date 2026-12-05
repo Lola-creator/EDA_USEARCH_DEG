@@ -23,14 +23,12 @@
 #define MAX_SWAP 5           
 #define OPT_CADA 50          
 #define OPT_FINAL 0
-#ifndef OPT_NUEVOS
-#define OPT_NUEVOS 0
-#endif          // 1 = ademas un lote extra al terminar
+#define OPT_NUEVOS 0 
 #define K_OPT 30             // mejorAR
 #define EPS_OPT 0.001f       // mejorarAR
-#ifndef N_PIVOTES
-#define N_PIVOTES 64
-#endif
+#define NUMPI 64
+#define FACTOR_OPT 10        
+
 //ESP del paper
 
 using namespace std;
@@ -64,339 +62,221 @@ class Grafo
         int num;
         vector<Vertice> todo;
         vector<int> now; 
-        
         int entrada = 0;    
         mt19937 gen{42};
         int iter = 0;
 
-        
         hnswlib::L2Space* esp = nullptr;
         hnswlib::DISTFUNC<float> fdist = nullptr;
         void* fparam = nullptr;
 
-        bool compacto = false;
-        int dimension = 0;
-        vector<float> plano_dato;     
-        vector<int> plano_vec;        
+        int dim = 0;
         vector<int> pivotes;          
-        vector<Pair> cola_c;          
-        vector<Pair> cola_r;
 
 
     public:
         int get_num_nodos()
-        {return num;;}
+        {return num;}
         Vertice get_vertice(int & i)
         {
             return todo[i];
         }
-
         Grafo( )
         { num = 0; }
-        ~Grafo() { delete esp; }
-        Grafo(const Grafo&) = delete;              // esp es un puntero: no copiar el grafo
-        Grafo& operator=(const Grafo&) = delete;
         long long n_dist = 0;
-        void borrarN();
-        double peso_promedio();
+        double media();
         void insertar(vector<float> & in_dato);
         vector<Pair> buscar(vector<float> &datqu, int k, float eps);
-        void verificar();
         void dynamicMeAr();
-        void optimizarVertice(int v1);
-        static int cuantas_opt(size_t N);
-        void optimizarLote(int n_opt = -1, int estrategia = 0);
-        bool conexo();
-        void calcular_entrada();   // [CAMBIO] llamar una vez al terminar de construir
-        void compactar();
-        bool guardar(string archivo, double tiempo_construccion);
-        bool cargar(string archivo, double& tiempo_construccion);
+        void mejorarVe(int &);
+        int numopt(int &);
+        void opSet(int n_opt = -1, int estrategia = 0);
+        void cen();   
+        bool guardar(string& archivo, double &tim);
+        bool cargar(string& archivo, double& tim);
     private:
         void insertarA(int &, int &);
         void busquedaR(vector<float> &datqu, vector<Pair> &final, vector<int >& seeds_begin,
                      int k = LIMITE_RANGE, float eps = EPS);
-        void borrarA();
         float distancia(const vector<float>& , const vector<float>& );
         bool revMRNG( int &in_2, float& dentre, vector<Pair>& vecinos);
         float dis_ono(int& ind, int& ); 
         bool existec(int &ind, int &veci);
         void balanceo(int& indice, vector<int>& seeds);//extender el grafo pero para mi balanceo
         void quitarAr(int inde1, int inde2);
-        
         bool mejorarAr(int v1, int v2);
-        void busquedaPlana(vector<float> &datqu, vector<Pair> &final, int k, float eps);
+
 };
 
-double Grafo::peso_promedio()
+double Grafo::media()
 {
-    double s = 0; long c = 0;
-    for (Vertice& v : todo)
+    double suma = 0; 
+    double cantidad = 0;//sino perdida
+    for (Vertice& t : todo)
     {
-        for (Pair& p : v.vecino)
+        for (Pair& po : t.vecino)
         { 
-            s += p.distancia; 
-            c++; 
+            
+            suma += po.distancia; 
+            cantidad++; 
         }
     }  
-    if (c == 0)
+    if (cantidad == 0)
         return 0;
-    return s / c;
-}
-bool Grafo::conexo()
-{
-    if (todo.empty()) 
-        return true;
-    vector<bool> vis(todo.size(), false);
-    queue<int> q; q.push(0); vis[0] = true; int cont = 1;
-    while (!q.empty()) 
-    {
-        int u = q.front(); q.pop();
-        for (Pair& p : todo[u].vecino)
-            if (!vis[p.indice]) 
-            { 
-                vis[p.indice] = true; 
-                cont++; 
-                q.push(p.indice); 
-            }
-    }
-    return cont == (int)todo.size();
+    return (suma /cantidad);
 }
 
-void Grafo::calcular_entrada()
+void Grafo::cen()
 {
-    if (todo.empty()) 
+    if (todo.empty()) //nada
         return;
 
-    int dim = todo[0].dato.size();
-
-    vector<double> c(dim, 0.0);
+    int daimen = todo[0].dato.size();
+    vector<double> c(daimen, 0.0);
 
     for (Vertice& v : todo)
-        for (int i = 0; i < dim; i++) 
+    {
+        for (int i = 0;i<daimen;i++) 
+        {
             c[i] += v.dato[i];
 
-    vector<float> cf(dim);
-    for (int i = 0; i < dim; i++) 
+        }
+            
+    }
+        
+
+    vector<float> cf(daimen);
+    for (int i = 0; i<daimen;i++) 
         cf[i] = (float)(c[i] / todo.size());
 
 
-    float mejor = FLT_MAX;
+    float best = FLT_MAX;
     for (int i = 0; i < todo.size(); i++)
     {
         float d = distancia(todo[i].dato, cf);
-        if (d < mejor) 
+        if (d < best) 
         { 
-            mejor = d; 
+            best = d; 
             
             entrada = i;
         }
     }
+    dim = daimen;
+    pivotes.clear();
+    pivotes.push_back(entrada);
+    for (int p = 0; p<NUMPI && p< todo.size(); p++)
+    {
+        pivotes.push_back((int)(((long long)p * todo.size()) / NUMPI));
+    }
+        
 }
 
-void falla(string m)
+void fue(string m)
 {
     throw runtime_error("verificar(): " + m);
 }
 
-void Grafo::verificar()
-{
-    int esperado = min(GRADO, (int)todo.size() - 1);
-    for (int i = 0; i < (int)todo.size(); i++)
-    {
-        if ((int)todo[i].vecino.size() != esperado)
-            falla("vertice " + to_string(i) + " tiene grado " + to_string(todo[i].vecino.size()));
-        vector<int> indi;
-        for (Pair& tp : todo[i].vecino)
-        {
-            int j = tp.indice;
-            if (j == i) falla("lazo en " + to_string(i));
-            if (!existec(j, i)) falla("arista no simetrica " + to_string(i) + "-" + to_string(j));
-            indi.push_back(j);
-        }
-        sort(indi.begin(), indi.end());
-        if (adjacent_find(indi.begin(), indi.end()) != indi.end())
-            falla("arista repetida en " + to_string(i));
-    }
-}
 vector<Pair> Grafo::buscar(vector<float> &datqu, int kconsulta, float eps)
 {
     vector<Pair> final;
-    if (compacto)
-    {
-        busquedaPlana(datqu, final, kconsulta, eps);   
-        return final;
-    }
     vector<int >seeds = {entrada};  
+    if (!pivotes.empty())
+        seeds = pivotes;
     busquedaR(datqu, final, seeds, kconsulta, eps);
-
     return final;
 }
 
-bool Grafo::guardar(string archivo, double tiempo_construccion)
+
+bool Grafo::guardar(string& archivo, double& tim)
 {
-    if (!compacto) return false;
     ofstream f(archivo, ios::binary);
-    if (!f.is_open()) return false;
-    char marca_archivo[4] = {'D', 'E', 'G', '1'};
+    if (!f.is_open()) 
+    {
+        return false;
+    }
+        
+    if (!todo.empty())
+        dim = todo[0].dato.size();
     int grado = GRADO;
     int npiv = pivotes.size();
-    f.write(marca_archivo, 4);
+
     f.write((char*)&num, sizeof(int));
-    f.write((char*)&dimension, sizeof(int));
+    f.write((char*)&dim, sizeof(int));
+    //
+    
     f.write((char*)&grado, sizeof(int));
     f.write((char*)&entrada, sizeof(int));
     f.write((char*)&npiv, sizeof(int));
-    f.write((char*)&tiempo_construccion, sizeof(double));
-    f.write((char*)plano_dato.data(), plano_dato.size() * sizeof(float));
-    f.write((char*)plano_vec.data(), plano_vec.size() * sizeof(int));
+    f.write((char*)&tim, sizeof(double));
     f.write((char*)pivotes.data(), pivotes.size() * sizeof(int));
+
+    for (int i = 0; i < num; i++)
+    {
+        f.write((char*)todo[i].dato.data(), dim * sizeof(float));
+        int nv = todo[i].vecino.size();
+        f.write((char*)&nv, sizeof(int));
+
+        for (Pair& p :todo[i].vecino)
+        {
+            f.write((char*)&p.indice, sizeof(int));
+            f.write((char*)&p.distancia, sizeof(float));
+        }
+    }
     return f.good();
 }
 
-bool Grafo::cargar(string archivo, double& tiempo_construccion)
+bool Grafo::cargar(string& archivo, double& tim)
 {
     ifstream f(archivo, ios::binary);
-    if (!f.is_open()) return false;
-    char marca_archivo[4];
+    if (!f.is_open()) 
+        return false;
+
     int grado = 0;
     int npiv = 0;
-    f.read(marca_archivo, 4);
-    if (marca_archivo[0] != 'D' || marca_archivo[1] != 'E' || marca_archivo[2] != 'G' || marca_archivo[3] != '1')
-        return false;
+
     f.read((char*)&num, sizeof(int));
-    f.read((char*)&dimension, sizeof(int));
+    f.read((char*)&dim, sizeof(int));
     f.read((char*)&grado, sizeof(int));
     f.read((char*)&entrada, sizeof(int));
     f.read((char*)&npiv, sizeof(int));
-    f.read((char*)&tiempo_construccion, sizeof(double));
-    if (grado != GRADO) return false;
+    f.read((char*)&tim, sizeof(double));
 
-    plano_dato.resize((size_t)num * dimension);
-    plano_vec.resize((size_t)num * GRADO);
+
+    if (grado != GRADO || num < 0 || dim <= 0) 
+        return false;
+
     pivotes.resize(npiv);
-    f.read((char*)plano_dato.data(), plano_dato.size() * sizeof(float));
-    f.read((char*)plano_vec.data(), plano_vec.size() * sizeof(int));
     f.read((char*)pivotes.data(), pivotes.size() * sizeof(int));
-    if (!f.good()) return false;
+
+    todo.assign(num, Vertice());
+    for (int i = 0; i < num; i++)
+    {
+        todo[i].dato.resize(dim);
+        f.read((char*)todo[i].dato.data(), dim * sizeof(float));
+        int nv = 0;
+
+        f.read((char*)&nv, sizeof(int));
+        if (nv < 0 || nv > GRADO + 2) 
+            return false;
+        todo[i].vecino.resize(nv);  
+        for (int j = 0; j < nv; j++)
+        {
+            f.read((char*)&todo[i].vecino[j].indice, sizeof(int));
+            f.read((char*)&todo[i].vecino[j].distancia, sizeof(float));
+        }
+    }
+    if (!f.good())
+         return false;
 
     if (!esp)
     {
-        esp = new hnswlib::L2Space(dimension);
+        esp = new hnswlib::L2Space(dim);
         fdist = esp->get_dist_func();
         fparam = esp->get_dist_func_param();
     }
     now.assign(num, 0);
     iter = 0;
-    compacto = true;
     return true;
-}
-
-void Grafo::compactar()
-{
-    if (todo.empty()) 
-        return;
-    dimension = todo[0].dato.size();
-    plano_dato.assign((int)num * dimension, 0.0f);
-    plano_vec.assign((int)num * GRADO, 0);
-    for (int i = 0; i < num; i++)
-    {
-        for (int t = 0; t < dimension; t++)
-        {
-            plano_dato[(int)i * dimension + t] = todo[i].dato[t];
-        }
-        int g = todo[i].vecino.size();
-        for (int j = 0; j < GRADO; j++)
-        {
-            if (j < g)
-                plano_vec[(int)i * GRADO + j] = todo[i].vecino[j].indice;
-            else
-                plano_vec[(int)i * GRADO + j] = todo[i].vecino[0].indice;
-        }
-    }
-
-    pivotes.clear();
-    pivotes.push_back(entrada);
-    for (int p = 0; p < N_PIVOTES && p < num; p++)
-        pivotes.push_back((int)(gen() % num));
-
-    if (now.size() < (size_t)num) now.resize(num, 0);
-    compacto = true;
-}
-
-void Grafo::busquedaPlana(vector<float> &datqu, vector<Pair> &final, int k, float eps)
-{
-    iter++;
-    float* q = datqu.data();
-    float factor = (1 + eps) * (1 + eps);
-
-    cola_c.clear();     
-    cola_r.clear();     
-
-    int semilla = entrada;
-    float dsem = FLT_MAX;
-    for (int p = 0; p < (int)pivotes.size(); p++)
-    {
-        int idx = pivotes[p];
-        if (now[idx] == iter) continue;
-        now[idx] = iter;
-        n_dist++;
-        float d = fdist(q, &plano_dato[(size_t)idx * dimension], fparam);
-        if (d < dsem) { dsem = d; semilla = idx; }
-        cola_r.push_back({idx, d});
-        push_heap(cola_r.begin(), cola_r.end());
-        if ((int)cola_r.size() > k) { pop_heap(cola_r.begin(), cola_r.end()); cola_r.pop_back(); }
-    }
-    cola_c.push_back({semilla, dsem});
-
-    float di_lejana = FLT_MAX;
-    float limite = FLT_MAX;
-    if ((int)cola_r.size() >= k) { di_lejana = cola_r.front().distancia; limite = di_lejana * factor; }
-
-    int nuevos[GRADO];
-    while (!cola_c.empty())
-    {
-        pop_heap(cola_c.begin(), cola_c.end(), greater<Pair>());
-        Pair temp = cola_c.back();
-        cola_c.pop_back();
-        if (temp.distancia > limite)
-            break;
-
-        int* veci = &plano_vec[(size_t)temp.indice * GRADO];
-        int m = 0;
-        for (int j = 0; j < GRADO; j++)
-        {
-            int ind = veci[j];
-            if (now[ind] == iter) continue;
-            now[ind] = iter;
-            nuevos[m++] = ind;
-            char* pm = (char*)&plano_dato[(size_t)ind * dimension];
-            for (int o = 0; o < dimension * 4; o += 64)
-                __builtin_prefetch(pm + o);
-        }
-        for (int t = 0; t < m; t++)
-        {
-            int ind = nuevos[t];
-            n_dist++;
-            float dis = fdist(q, &plano_dato[(size_t)ind * dimension], fparam);
-            if (dis <= limite)
-            {
-                cola_c.push_back({ind, dis});
-                push_heap(cola_c.begin(), cola_c.end(), greater<Pair>());
-                if (dis <= di_lejana)
-                {
-                    cola_r.push_back({ind, dis});
-                    push_heap(cola_r.begin(), cola_r.end());
-                    if ((int)cola_r.size() > k) { pop_heap(cola_r.begin(), cola_r.end()); cola_r.pop_back(); }
-                    if ((int)cola_r.size() >= k) { di_lejana = cola_r.front().distancia; limite = di_lejana * factor; }
-                }
-            }
-        }
-    }
-
-    sort_heap(cola_r.begin(), cola_r.end());
-    final.resize(cola_r.size());
-    for (int i = 0; i < (int)cola_r.size(); i++)
-        final[i] = {cola_r[i].indice, sqrt(cola_r[i].distancia)};
 }
 
 void Grafo::insertarA(int& indice1, int& indice2 )
@@ -443,14 +323,6 @@ float Grafo::distancia(const vector<float>& uno, const vector<float>& dos)
     return sqrt(fdist(uno.data(), dos.data(), fparam));
 }
 
-
-//eleccion de SEED????? how no se ayuda todavia
-//es random noma, fue pero puedo mejorarlo para la busqueda omg
-
-//nNOTAS PROFE ERICK
-//MPI libreria en C, gestionar paralelismo omaiga
-//para que no sea tan lento , DESPUES omg
-
 void Grafo::busquedaR(vector<float> &datqu, vector<Pair> &final,
                       vector<int>& seeds_begin, int k, float eps)
 {
@@ -483,7 +355,7 @@ void Grafo::busquedaR(vector<float> &datqu, vector<Pair> &final,
     {
         di_lejana = final_re.top().distancia;
     }
-
+    int a = 0;
     while (!csemillas.empty())//mas cercano a da
     {
         Pair temp = csemillas.top();
@@ -536,7 +408,7 @@ bool Grafo::revMRNG(int &in_2, float& dentre,
     {
         int in_3 = temp.indice;
 
-        if (!existec(in_2, in_3))
+        if (!existec(in_2, in_3))//porque no puede tenerlo como vecinos??
             continue;
 
         if (dentre > max(temp.distancia, dis_ono(in_2, in_3)))
@@ -567,7 +439,7 @@ bool Grafo::existec(int &ind, int &veci)
     
     return false;
 }
-
+//son lo mismo jaajaja
 bool ya_esta(int x, vector<Pair> &vecinos) {
     for (Pair e : vecinos)
         if (e.indice == x) 
@@ -576,7 +448,6 @@ bool ya_esta(int x, vector<Pair> &vecinos) {
         }
     return false;
 }
-
 bool exister(vector<int> & temp, int &xa)
 {
     for(int t : temp)
@@ -588,6 +459,7 @@ bool exister(vector<int> & temp, int &xa)
     }
     return false;
 }
+
 
 void Grafo::balanceo(int& indice, vector<int>& seeds)
 {
@@ -621,7 +493,7 @@ void Grafo::balanceo(int& indice, vector<int>& seeds)
                 if (!(sinrng || revMRNG(ind_buq, mascerca[i].distancia, vecinos))) 
                     continue;
 
-                int lejano = -1;
+                int lejano = -1;//porque hallamos la distancia mas lejana???? el vecino mas lejano?
                 float dlejos = -1;
                 for (Pair& temp : todo[ind_buq].vecino)
                 {
@@ -631,7 +503,7 @@ void Grafo::balanceo(int& indice, vector<int>& seeds)
                         lejano = temp.indice;
                     }
                 }    
-                if (lejano == -1) //no arista entonces fue
+                if (lejano == -1) //tonces no arista entonces fue
                     continue;
 
                 quitarAr(ind_buq, lejano);
@@ -661,10 +533,10 @@ void Grafo::balanceo(int& indice, vector<int>& seeds)
     }
 
 
-    if (OPT_NUEVOS)
+    if (OPT_NUEVOS)//hacer mejoras always
     {
         for (Pair& ve : vecinos)
-        {
+        {                                   //si lo quito no pasa nada?? 
             if (!exister(final, ve.indice) && existec(indice, ve.indice))
             {
                 mejorarAr(indice, ve.indice);
@@ -696,17 +568,11 @@ void Grafo::quitarAr(int inde1, int inde2)
         }
 }
 
-bool contiene( vector<Pair>& S, int x)
-{
-    for ( Pair& p : S) 
-        if (p.indice == x) 
-            return true;
-    return false;
-}
+
 
 bool Grafo::mejorarAr(int in_ind1, int in_ind2)
 {
-    vector<Temporal> cambioste;             //temporal muy muy muy necesario
+    vector<Temporal> cambioste;             //temporal muy muy muy mu  necesario
     float sin_arista = dis_ono(in_ind1, in_ind2);
 
 
@@ -720,7 +586,7 @@ bool Grafo::mejorarAr(int in_ind1, int in_ind2)
 
         float temp = sin_arista;
         vector<Pair> mascercanos;
-        vector<int> sem = {inicio, extre};
+        vector<int> sem = {inicio, extre};//porque aqui si y no cuando insertamos???
         busquedaR(todo[in_ind2].dato, mascercanos , sem, K_OPT, EPS_OPT);   
 
         int possi_1 = inicio;
@@ -736,7 +602,7 @@ bool Grafo::mejorarAr(int in_ind1, int in_ind2)
             for (Pair& pn : todo[indt].vecino)
             {
                 int n = pn.indice;
-                if (n == in_ind2) 
+                if (n == in_ind2) //en teoria y alo filtre pero por sii acaso noma
                     continue;
                 
                 float supmejora = sin_arista - m.distancia + pn.distancia;
@@ -761,34 +627,35 @@ bool Grafo::mejorarAr(int in_ind1, int in_ind2)
         quitarAr(inicio, extre);   
         cambioste.push_back({false, inicio, extre});
 
-        if (in_ind1 == extre)
+        if (in_ind1 == extre)//cerrando
         {
-            float b = 0; 
+            float maxi = 0; 
             
             int v5 = -1;
             int v6 = -1;
-            vector<Pair> S2;
+            vector<Pair> cercanos;
             vector<int> sem2 = {in_ind2, inicio};
-            busquedaR(todo[in_ind1].dato, S2, sem2, K_OPT, EPS_OPT);   
-            for (Pair& ps : S2)
+            busquedaR(todo[in_ind1].dato, cercanos, sem2, K_OPT, EPS_OPT);   
+            for (Pair& recorrer : cercanos)
             {
-                int s = ps.indice;
-                if (s == in_ind1 || existec(in_ind1, s)) continue;
-                for (Pair& pn : todo[s].vecino)
+                int cerin = recorrer.indice;
+                if (cerin == in_ind1 || existec(in_ind1, cerin)) 
+                    { continue;}
+                for (Pair& veve : todo[cerin].vecino)
                 {
-                    int n = pn.indice;
-                    if (n == in_ind1 || existec(in_ind1, n)) 
+                    int vevein = veve.indice;
+                    if (vevein == in_ind1 || existec(in_ind1, vevein)) 
                         continue;   
-                    float cand = sin_arista + pn.distancia - ps.distancia
-                               - distancia(todo[n].dato, todo[in_ind1].dato);
-                    if (b < cand) 
-                    {   b = cand; 
-                        v5 = s; 
-                        v6 = n; 
+                    float supmejora = sin_arista + veve.distancia - recorrer.distancia
+                               - distancia(todo[vevein].dato, todo[in_ind1].dato);
+                    if (maxi < supmejora) 
+                    {   maxi = supmejora; 
+                        v5 = cerin; 
+                        v6 = vevein; 
                     }
                 }
             }
-            if (b > 0)
+            if (maxi > 0)
             {
                 insertarA(in_ind1, v5);
                 insertarA(in_ind1, v6);
@@ -796,15 +663,16 @@ bool Grafo::mejorarAr(int in_ind1, int in_ind2)
                 return true;
             }
         }
-        else if (!existec(in_ind1, extre) &&
-         sin_arista - distancia(todo[in_ind1].dato, todo[extre].dato) > 0)
+        else if (!existec(in_ind1, extre) && 
+        ((sin_arista - distancia(todo[in_ind1].dato, todo[extre].dato))) > 0)
         {
             vector<Pair> final1, final2;
+
             vector<int> semte = {in_ind2, inicio};
             busquedaR(todo[in_ind1].dato, final1, semte, K_OPT, EPS_OPT);   
             busquedaR(todo[extre].dato, final2, semte, K_OPT, EPS_OPT);   
 
-            if (contiene(final1, in_ind1) || contiene(final2, extre))
+            if (ya_esta(in_ind1, final1) || ya_esta(extre, final2))
             {
                 insertarA(in_ind1, extre);
                 return true;
@@ -835,30 +703,32 @@ void Grafo::dynamicMeAr()
 {
     if (todo.size() <= GRADO + 1)
         return;
-    optimizarVertice((int)(gen() % todo.size()));
+    int val = (gen() % todo.size());
+    mejorarVe(val);
 }
 
-void Grafo::optimizarVertice(int v1)
+void Grafo::mejorarVe(int & indice)
 {
     if (todo.size() <= GRADO + 1)
         return;
 
     vector<int> N;                                
-    for (Pair& p : todo[v1].vecino) 
+    for (Pair& p : todo[indice].vecino) 
     {   N.push_back(p.indice);}
 
     for (int v2 : N)
     {
-        if (!existec(v1, v2)) continue;
-        float dentre = dis_ono(v1, v2);
-        if (!revMRNG(v2, dentre, todo[v1].vecino))  //correcion
+        if (!existec(indice, v2)) 
+                continue;
+        float dentre = dis_ono(indice, v2);
+        if (!revMRNG(v2, dentre, todo[indice].vecino))  //correcion noma
         {
-            mejorarAr(v1, v2);
+            mejorarAr(indice, v2);
         }
     }
 
     int v2 = -1; float mx = -1;                   
-    for (Pair& p : todo[v1].vecino)
+    for (Pair& p : todo[indice].vecino)
     {
         if (p.distancia > mx) 
         { 
@@ -869,43 +739,75 @@ void Grafo::optimizarVertice(int v1)
         
     if (v2 != -1) 
     {
-        mejorarAr(v1, v2);
+        mejorarAr(indice, v2);
     }
 }
 
-// cuantas optimizaciones en total segun N: 100% hasta ~1000, ~40% en 10 000, ~20% en 50 000, ~5% en 1 millon
-int Grafo::cuantas_opt(size_t N)
+int Grafo::numopt(int & tam)
 {
-    double n = 25.6 * pow((double)N, 0.55);
-    if (n > (double)N)
-        n = (double)N;
-    return (int)(n * 10);
+    double n = 25.6 * pow((double)tam, 0.55);
+    if (n > (double)tam)
+    {
+            n = (double)tam;
+    }
+        
+    return (int)(n * FACTOR_OPT);
 }
 
-void Grafo::optimizarLote(int n_opt, int estrategia)
+void Grafo::opSet(int cantidad,   int estrategia)
 {
-    int N = todo.size();
-    if (N <= GRADO + 1 || n_opt <= 0) return;
+    int tam = todo.size();
+    if (tam <= GRADO + 1 ||cantidad <= 0) 
+        return;
 
-    if (estrategia == 0)
+    if (estrategia==0)
     {
-        for (int k = 0; k < n_opt; k++)  
+        for (int k= 0; k<cantidad; k++)  
         {
-            optimizarVertice((gen() % N));
+            int valor = gen() % tam;
+
+            mejorarVe(valor);
         }
-    
         return;
     }
 
-    
-    n_opt = min(n_opt, N);
-    vector<int> orden(N);
-    iota(orden.begin(), orden.end(), 0);
-    vector<float> score(N, 0);
-    for (int i = 0; i < N; i++)
-        for (Pair& p : todo[i].vecino) score[i] += p.distancia;
-    partial_sort(orden.begin(), orden.begin() + n_opt, orden.end(),
-                 [&](int a, int b) { return score[a] > score[b]; });
-    for (int k = 0; k < n_opt; k++)
-        optimizarVertice(orden[k]);
+    cantidad = min(cantidad, tam);
+
+
+
+    vector<Pair> pormejorar;
+    pormejorar.reserve(tam);
+
+    for (int i=0; i<tam;i++)
+    {
+        float suma =0;
+        for (Pair& veci :todo[i].vecino) 
+        {
+        suma += veci.distancia;
+        }
+            pormejorar.push_back({i, suma});
+    }
+
+    sort(pormejorar.begin(), pormejorar.end(), greater<Pair>());//no es distancia literal o
+
+    for (int k = 0; k < cantidad; k++)
+    {
+        mejorarVe(pormejorar[k].indice);
+    }
 }
+
+
+/*
+
+queda, entonces empecemos a meterlo a usearch, explica que hiciste en el index, por lo pronto yo solo agregue el header de deg.hpp con todas las funciones y pues tengo que editar el index (creo que el deg es una estructura no muy grande y pues no se , siento que sera sencillo de meter?? o como,) ahora, como el hnsw tiene candados y asi,y yo optimizo aristas pues no puedo usar eso y tampoco los hilos
+
+quiero que me digas como lo haras parte por parte omaiga, 
+
+y dame un deg que elimine esto
+quitar los atajos de velocidad (compactar, busquedaPlana, prefetch), para tener un DEG más simple y fiel al paper;
+esta chvere pero tengo quee ser fiel al paper sisisis, 
+
+El bloque de #define con #ifndef esto, osea siempre habran optmizaciones, siempre siempre, creo que inclusive aumentaremos mas 
+
+
+*/
