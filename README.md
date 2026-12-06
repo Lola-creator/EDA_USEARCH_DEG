@@ -95,7 +95,7 @@ Además, el archivo difiere del original en formato (estilo de llaves y comentar
 
 ## Cómo activar DEG
 
-DEG se activa definiendo la macro `USEARCH_DEG` al compilar. Sin ella, USearch se comporta exactamente como el original.
+DEG se activa definiendo la macro `USEARCH_DEG` al compilar.
 
 Requisitos:
 
